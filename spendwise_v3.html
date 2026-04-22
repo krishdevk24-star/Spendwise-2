@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="theme-color" content="#6C5CE7"/>
+<title>SpendWise</title>
+<link rel="manifest" href="data:application/json;base64,ewogICJuYW1lIjogIlNwZW5kV2lzZSAtIEV4cGVuc2UgVHJhY2tlciIsCiAgInNob3J0X25hbWUiOiAiU3BlbmRXaXNlIiwKICAiZGVzY3JpcHRpb24iOiAiVHJhY2sgZXZlcnkgcnVwZWUsIG1hc3RlciB5b3VyIG1vbmV5IiwKICAidGhlbWVfY29sb3IiOiAiIzZDNUNFNyIsCiAgImJhY2tncm91bmRfY29sb3IiOiAiI0ZBRkJGQyIsCiAgImRpc3BsYXkiOiAic3RhbmRhbG9uZSIsCiAgIm9yaWVudGF0aW9uIjogInBvcnRyYWl0IiwKICAic2NvcGUiOiAiLiIsCiAgInN0YXJ0X3VybCI6ICIuIiwKICAiaWNvbnMiOiBbXQp9"/>
+<link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%236C5CE7'/><text y='70' x='50' text-anchor='middle' font-size='60'>💰</text></svg>"/>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Mono:wght@700&display=swap" rel="stylesheet"/>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body,#root{height:100%;width:100%;overflow:hidden}
+body{font-family:'DM Sans',sans-serif;background:#FAFBFC;overscroll-behavior:none}
+::-webkit-scrollbar{display:none}
+@keyframes fadeIn{from{opacity:0;transform:translateX(-50%) translateY(-10px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+@keyframes slideUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+@keyframes floatIn{from{opacity:0;transform:translateY(30px)}to{opacity:1;transform:translateY(0)}}
+@keyframes pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+input:focus{border-color:#6C5CE7!important;outline:none}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+input[type=number]{-moz-appearance:textfield}
+textarea:focus{border-color:#6C5CE7!important;outline:none}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script type="text/babel">
+const { useState, useEffect, useCallback, useMemo } = React;
+
+// ─── IST helpers ───
+function nowIST() {
+  // Returns current time as IST Date object
+  const now = new Date();
+  const ist = new Date(now.toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
+  return ist;
+}
+function toISTDatetimeLocal(dateStr) {
+  // Convert any date string to IST datetime-local string (YYYY-MM-DDTHH:MM)
+  const d = new Date(dateStr);
+  const ist = new Date(d.toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
+  const y = ist.getFullYear();
+  const mo = String(ist.getMonth()+1).padStart(2,"0");
+  const day = String(ist.getDate()).padStart(2,"0");
+  const h = String(ist.getHours()).padStart(2,"0");
+  const min = String(ist.getMinutes()).padStart(2,"0");
+  return `${y}-${mo}-${day}T${h}:${min}`;
+}
+function istNowLocal() {
+  return toISTDatetimeLocal(new Date().toISOString());
+}
+function istMonthKey() {
+  const ist = nowIST();
+  return `${ist.getFullYear()}-${String(ist.getMonth()+1).padStart(2,"0")}`;
+}
+function getISTDate(dateStr) {
+  // Returns a Date adjusted to IST for display
+  const d = new Date(dateStr);
+  return new Date(d.toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
+}
+
+// ─── localStorage wrapper ─── data-preserving: merge not overwrite
+const DB = {
+  get(k) { try { const v = localStorage.getItem('sw_' + k); return v ? JSON.parse(v) : null; } catch { return null; } },
+  set(k, v) { try { localStorage.setItem('sw_' + k, JSON.stringify(v)); } catch(e) { console.error(e); } },
+  // For arrays: merge by id, new items take precedence
+  mergeArray(k, newItems) {
+    const existing = this.get(k) || [];
+    const map = {};
+    existing.forEach(i => { if(i.id) map[i.id] = i; });
+    newItems.forEach(i => { if(i.id) map[i.id] = i; });
+    const merged = Object.values(map);
+    this.set(k, merged);
+    return merged;
+  }
+};
+
+const DEFAULT_CATEGORIES = [
+  { id:"rent", name:"Rent", icon:"🏠", color:"#E74C3C", limit:0 },
+  { id:"utilities", name:"Utilities", icon:"⚡", color:"#F39C12", limit:0 },
+  { id:"savings", name:"Savings", icon:"🏦", color:"#27AE60", limit:0 },
+  { id:"food", name:"Food", icon:"🍽️", color:"#E67E22", limit:0 },
+  { id:"grocery", name:"Grocery", icon:"🛒", color:"#2ECC71", limit:0 },
+  { id:"personal", name:"Personal", icon:"👤", color:"#3498DB", limit:0 },
+  { id:"health", name:"Health", icon:"💊", color:"#1ABC9C", limit:0 },
+  { id:"alcohol", name:"Alcohol", icon:"🍺", color:"#9B59B6", limit:0 },
+  { id:"cigarette", name:"Cigarette", icon:"🚬", color:"#95A5A6", limit:0 },
+];
+
+const ICONS = ["🎮","🎬","🚗","✈️","🎓","👶","🐕","💻","📱","🎁","💇","👗","🏋️","📚","🎵","🏥","🔧","🧹","☕","🍕","🏖️","💰","📦","🎨","🧴","💍","🎭","🏡","🚌","🛵"];
+const MO = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+function gid() { return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+function fmt(a) { return "₹" + Number(a).toLocaleString("en-IN",{minimumFractionDigits:0,maximumFractionDigits:0}); }
+function fmtD(d) { const t = getISTDate(d); return `${t.getDate()} ${MO[t.getMonth()]} ${t.getFullYear()}`; }
+function fmtT(d) { const t = getISTDate(d); return t.toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit",hour12:true}); }
+
+// ─── SMS PARSER ───
+// Supports HDFC UPI debit/credit SMS formats
+function parseSMS(raw) {
+  const txt = raw.trim();
+  const result = {
+    type: null,        // "debit" | "credit"
+    amount: null,
+    account: null,
+    toFrom: null,
+    date: null,
+    ref: null,
+    bank: null,
+    raw: txt
+  };
+
+  // Detect bank from sender header hints or content
+  if (/HDFC|HDFCBK/i.test(txt)) result.bank = "HDFC";
+  else if (/SBI|SBIINB/i.test(txt)) result.bank = "SBI";
+  else if (/ICICI/i.test(txt)) result.bank = "ICICI";
+  else if (/AXIS/i.test(txt)) result.bank = "Axis";
+  else if (/KOTAK/i.test(txt)) result.bank = "Kotak";
+  else result.bank = "Bank";
+
+  // Amount
+  const amtMatch = txt.match(/(?:Sent|Debited|Credited|credited|debited|Rs\.?|INR)\s*[:\-]?\s*([\d,]+\.?\d*)/i);
+  if (amtMatch) result.amount = parseFloat(amtMatch[1].replace(/,/g,""));
+
+  // Type
+  if (/\bSent\b|Debited|debited|withdrawn|debit/i.test(txt)) result.type = "debit";
+  else if (/\bReceived\b|Credited|credited|credit/i.test(txt)) result.type = "credit";
+  else result.type = "debit"; // default
+
+  // Account
+  const accMatch = txt.match(/A\/C\s*[*Xx]+(\d{4})|A\/C\s*(\w+)|account\s*[*Xx]+(\d{4})/i);
+  if (accMatch) result.account = accMatch[1] || accMatch[2] || accMatch[3];
+
+  // To / From name
+  const toMatch = txt.match(/To\s+([A-Z][A-Z\s]{2,30})(?:\n|On|Ref|$)/i);
+  const fromMatch = txt.match(/From\s+([A-Z][A-Z\s&]{2,30})(?:\n|On|Ref|$)/i);
+  if (toMatch && result.type === "debit") result.toFrom = toMatch[1].trim();
+  else if (fromMatch && result.type === "credit") result.toFrom = fromMatch[1].trim();
+  else if (toMatch) result.toFrom = toMatch[1].trim();
+  else if (fromMatch) result.toFrom = fromMatch[1].trim();
+
+  // Date — DD/MM/YY or DD/MM/YYYY or DD-MM-YYYY
+  const dateMatch = txt.match(/On\s+(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/i) ||
+                    txt.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+  if (dateMatch) {
+    let [,d,m,y] = dateMatch;
+    if (y.length === 2) y = "20" + y;
+    // Build date string in IST (noon to avoid timezone shifts)
+    result.date = `${y}-${String(m).padStart(2,"0")}-${String(d).padStart(2,"0")}T12:00`;
+  } else {
+    result.date = istNowLocal();
+  }
+
+  // Ref number
+  const refMatch = txt.match(/Ref\s*[:\-]?\s*(\d+)/i);
+  if (refMatch) result.ref = refMatch[1];
+
+  return result;
+}
+
+function MiniBar({data,maxVal}) {
+  const h = maxVal > 0 ? (data/maxVal)*100 : 0;
+  return <div style={{width:28,height:60,display:"flex",flexDirection:"column",justifyContent:"flex-end",alignItems:"center"}}>
+    <div style={{width:18,height:`${Math.max(h,3)}%`,borderRadius:"4px 4px 0 0",background:"linear-gradient(180deg,#6C5CE7,#a29bfe)",transition:"height 0.4s ease"}}/>
+  </div>;
+}
+
+function CatPill({cat,selected,onClick}) {
+  return <button onClick={onClick} style={{display:"inline-flex",alignItems:"center",gap:6,padding:"6px 14px",borderRadius:20,border:selected?"2px solid #6C5CE7":"1.5px solid #e0e0e0",background:selected?"rgba(108,92,231,0.1)":"#fff",fontSize:13,fontFamily:"'DM Sans',sans-serif",cursor:"pointer",transition:"all 0.2s",fontWeight:selected?600:400}}>
+    <span style={{fontSize:16}}>{cat.icon}</span><span>{cat.name}</span>
+  </button>;
+}
+
+function BudgetRing({spent,limit,size=90,sw=8,color="#6C5CE7"}) {
+  const r=(size-sw)/2, c=2*Math.PI*r, p=limit>0?Math.min(spent/limit,1):0, over=limit>0&&spent>limit, col=over?"#E74C3C":color;
+  return <svg width={size} height={size} style={{transform:"rotate(-90deg)"}}>
+    <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="#f0f0f0" strokeWidth={sw}/>
+    {limit>0&&<circle cx={size/2} cy={size/2} r={r} fill="none" stroke={col} strokeWidth={sw} strokeDasharray={c} strokeDashoffset={c*(1-p)} strokeLinecap="round" style={{transition:"stroke-dashoffset 0.6s ease"}}/>}
+  </svg>;
+}
+
+// ─── WELCOME ───
+function Welcome({onEnter, savedName}) {
+  const [name, setName] = useState(savedName||"");
+  return <div style={{fontFamily:"'DM Sans',sans-serif",maxWidth:430,margin:"0 auto",minHeight:"100vh",background:"linear-gradient(160deg,#6C5CE7 0%,#a29bfe 50%,#dfe6e9 100%)",display:"flex",flexDirection:"column",justifyContent:"center",padding:24}}>
+    <div style={{textAlign:"center",marginBottom:44,animation:"floatIn 0.6s ease"}}>
+      <div style={{fontSize:72,marginBottom:12,animation:"pulse 2s infinite"}}>💰</div>
+      <h1 style={{color:"#fff",fontSize:32,fontWeight:700,margin:"0 0 8px",letterSpacing:-0.5}}>SpendWise</h1>
+      <p style={{color:"rgba(255,255,255,0.85)",fontSize:15,margin:0,lineHeight:1.5}}>Track every rupee.<br/>Master your money.</p>
+    </div>
+    <div style={{background:"#fff",borderRadius:20,padding:28,boxShadow:"0 10px 40px rgba(0,0,0,0.12)",animation:"floatIn 0.8s ease"}}>
+      <h2 style={{fontSize:18,fontWeight:700,margin:"0 0 6px",color:"#2d3436"}}>{savedName?`Welcome back, ${savedName}!`:"What should we call you?"}</h2>
+      <p style={{fontSize:13,color:"#888",margin:"0 0 20px"}}>{savedName?"Your expenses are right where you left them.":"Enter your name to get started"}</p>
+      {!savedName && <input type="text" value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>e.key==="Enter"&&name.trim()&&onEnter(name.trim())} placeholder="Your name" autoFocus style={{width:"100%",padding:"14px 16px",borderRadius:12,border:"1.5px solid #e0e0e0",fontFamily:"'DM Sans',sans-serif",fontSize:15,outline:"none",boxSizing:"border-box",marginBottom:16}}/>}
+      <button onClick={()=>onEnter(name.trim()||savedName||"User")} style={{width:"100%",padding:"15px",borderRadius:14,border:"none",background:"linear-gradient(135deg,#6C5CE7,#a29bfe)",color:"#fff",fontSize:16,fontWeight:700,fontFamily:"'DM Sans',sans-serif",cursor:"pointer"}}>
+        {savedName?"Let's Go →":"Get Started 🚀"}
+      </button>
+    </div>
+    <div style={{textAlign:"center",marginTop:32,animation:"floatIn 1s ease"}}>
+      <div style={{display:"flex",justifyContent:"center",gap:20,opacity:0.7}}>
+        {[{icon:"📊",label:"Track"},{icon:"🏷️",label:"Categorize"},{icon:"🔁",label:"Reconcile"}].map(f=><div key={f.label} style={{textAlign:"center"}}><div style={{fontSize:24,marginBottom:4}}>{f.icon}</div><div style={{fontSize:11,color:"#fff",fontWeight:500}}>{f.label}</div></div>)}
+      </div>
+    </div>
+  </div>;
+}
+
+// ─── PIPEDREAM CONFIG ───
+const PIPEDREAM_URL = "https://eozcbtqknv9cgup.m.pipedream.net";
+const POLL_INTERVAL = 30000; // 30 seconds
+
+// ─── RECONCILIATION PAGE ───
+function ReconcilePage({categories, onMapped, showT}) {
+  const [incomingSMS, setIncomingSMS]   = useState(()=>DB.get("incoming_sms")||[]);
+  const [mappedList,  setMappedList]    = useState(()=>DB.get("reconciled")||[]);
+  const [tab,         setTab]           = useState("incoming");
+  const [polling,     setPolling]       = useState(false);
+  const [lastPoll,    setLastPoll]      = useState(null);
+  const [pollErr,     setPollErr]       = useState("");
+  const [seenRefs,    setSeenRefs]      = useState(()=>new Set(DB.get("seen_refs")||[]));
+
+  // active mapping state
+  const [activeSMS,   setActiveSMS]     = useState(null);
+  const [selCat,      setSelCat]        = useState("");
+  const [remarks,     setRemarks]       = useState("");
+
+  // ── Poll Pipedream for new events ──
+  const pollPipedream = async () => {
+    setPolling(true);
+    setPollErr("");
+    try {
+      const res = await fetch(`${PIPEDREAM_URL}?source=spendwise&t=${Date.now()}`, {
+        method: "GET",
+        headers: { "Accept": "application/json" }
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      // Pipedream returns the last posted body
+      // data may be a single object {text:...} or array
+      const events = Array.isArray(data) ? data : [data];
+      let newOnes = 0;
+      const updatedSeen = new Set(seenRefs);
+      const updatedIncoming = [...incomingSMS];
+
+      events.forEach(ev => {
+        const raw = ev.text || ev.body || ev.message || ev.sms || JSON.stringify(ev);
+        if (!raw || typeof raw !== "string") return;
+        const parsed = parseSMS(raw);
+        if (!parsed.amount) return;
+        // deduplicate by ref or by raw text hash
+        const dedupeKey = parsed.ref || raw.slice(0,60);
+        if (updatedSeen.has(dedupeKey)) return;
+        updatedSeen.add(dedupeKey);
+        updatedIncoming.unshift({ ...parsed, id: gid(), receivedAt: istNowLocal() });
+        newOnes++;
+      });
+
+      if (newOnes > 0) {
+        setIncomingSMS(updatedIncoming);
+        DB.set("incoming_sms", updatedIncoming);
+        setSeenRefs(updatedSeen);
+        DB.set("seen_refs", [...updatedSeen]);
+        showT(`${newOnes} new payment${newOnes>1?"s":""} received! 🔔`);
+      }
+      setLastPoll(istNowLocal());
+    } catch(e) {
+      setPollErr("Could not reach Pipedream. Check your connection.");
+    } finally {
+      setPolling(false);
+    }
+  };
+
+  // Auto-poll every 30s
+  useEffect(() => {
+    pollPipedream();
+    const timer = setInterval(pollPipedream, POLL_INTERVAL);
+    return () => clearInterval(timer);
+  }, []);
+
+  const openMap = (sms) => {
+    setActiveSMS(sms);
+    setSelCat("");
+    setRemarks(sms.toFrom ? `${sms.type==="debit"?"To":"From"}: ${sms.toFrom}` : "");
+  };
+
+  const handleMap = () => {
+    if (!selCat || !activeSMS) { showT("Please select a category"); return; }
+    const entry = {
+      id: activeSMS.id,
+      amount: activeSMS.amount,
+      type: activeSMS.type,
+      bank: activeSMS.bank,
+      account: activeSMS.account,
+      toFrom: activeSMS.toFrom,
+      ref: activeSMS.ref,
+      date: activeSMS.date,
+      categoryId: selCat,
+      remarks: remarks || "",
+      raw: activeSMS.raw,
+      mappedAt: istNowLocal()
+    };
+    const updatedMapped = [entry, ...mappedList];
+    setMappedList(updatedMapped);
+    DB.set("reconciled", updatedMapped);
+    // Remove from incoming
+    const updatedIncoming = incomingSMS.filter(s=>s.id!==activeSMS.id);
+    setIncomingSMS(updatedIncoming);
+    DB.set("incoming_sms", updatedIncoming);
+    onMapped(entry);
+    showT("Payment mapped & added to expenses! ✓");
+    setActiveSMS(null);
+    setTab("mapped");
+  };
+
+  const dismissSMS = (id) => {
+    const updated = incomingSMS.filter(s=>s.id!==id);
+    setIncomingSMS(updated);
+    DB.set("incoming_sms", updated);
+    showT("Dismissed");
+  };
+
+  const handleDeleteMapped = (id) => {
+    const updated = mappedList.filter(m=>m.id!==id);
+    setMappedList(updated);
+    DB.set("reconciled", updated);
+    showT("Entry removed");
+  };
+
+  const gCat = (id) => categories.find(c=>c.id===id)||{name:"Unknown",icon:"❓",color:"#999"};
+
+  const S = {
+    card:{background:"#fff",borderRadius:16,padding:18,marginBottom:14,boxShadow:"0 2px 12px rgba(0,0,0,0.04)"},
+    inp:{width:"100%",padding:"12px 14px",borderRadius:10,border:"1.5px solid #e0e0e0",fontFamily:"'DM Sans',sans-serif",fontSize:14,outline:"none",boxSizing:"border-box"},
+    btn:{padding:"12px 24px",borderRadius:12,border:"none",fontFamily:"'DM Sans',sans-serif",fontSize:14,fontWeight:600,cursor:"pointer"},
+  };
+
+  const pendingCount = incomingSMS.length;
+  const mappedCount  = mappedList.length;
+
+  return <div style={{paddingBottom:90,overflowY:"auto",height:"100vh"}}>
+
+    {/* ── Header ── */}
+    <div style={{padding:"20px 20px 14px",background:"linear-gradient(135deg,#00b894 0%,#00cec9 100%)",color:"#fff",borderRadius:"0 0 24px 24px"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+        <div>
+          <div style={{fontSize:12,opacity:0.85,marginBottom:2}}>Auto SMS Detection</div>
+          <div style={{fontSize:22,fontWeight:700}}>Reconciliation</div>
+          <div style={{fontSize:11,opacity:0.8,marginTop:2}}>
+            {polling ? "🔄 Checking for new payments..." : lastPoll ? `Last checked: ${fmtT(lastPoll)}` : "Connecting..."}
+          </div>
+        </div>
+        <button onClick={pollPipedream} disabled={polling} style={{background:"rgba(255,255,255,0.2)",border:"none",color:"#fff",padding:"8px 12px",borderRadius:10,fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',sans-serif",opacity:polling?0.6:1}}>
+          {polling?"...":"↻ Refresh"}
+        </button>
+      </div>
+      {pollErr&&<div style={{background:"rgba(231,76,60,0.2)",borderRadius:8,padding:"6px 10px",marginTop:8,fontSize:11}}>{pollErr}</div>}
+    </div>
+
+    {/* ── Tabs ── */}
+    <div style={{display:"flex",margin:"16px 16px 0",background:"#f0f0f0",borderRadius:12,padding:3}}>
+      {[
+        ["incoming", `📥 Pending${pendingCount>0?" ("+pendingCount+")":""}`],
+        ["mapped",   `✅ Mapped${mappedCount>0?" ("+mappedCount+")":""}`]
+      ].map(([k,l])=>
+        <button key={k} onClick={()=>{setActiveSMS(null);setTab(k);}} style={{flex:1,padding:"9px 0",borderRadius:10,border:"none",fontFamily:"'DM Sans',sans-serif",fontWeight:600,fontSize:13,cursor:"pointer",background:tab===k?"#fff":"transparent",color:tab===k?"#2d3436":"#888",boxShadow:tab===k?"0 1px 4px rgba(0,0,0,0.08)":"none",transition:"all 0.2s"}}>{l}</button>
+      )}
+    </div>
+
+    <div style={{padding:"14px 16px 0"}}>
+
+      {/* ── INCOMING TAB ── */}
+      {tab==="incoming"&&<>
+
+        {/* Map panel — shown when user taps Map on an SMS */}
+        {activeSMS&&<div style={{...S.card,border:"2px solid #00b894",animation:"slideUp 0.3s ease"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <div style={{fontSize:13,fontWeight:700,color:"#00b894"}}>Map this Payment</div>
+            <button onClick={()=>setActiveSMS(null)} style={{background:"none",border:"none",fontSize:18,cursor:"pointer",color:"#ccc"}}>✕</button>
+          </div>
+
+          {/* Payment summary */}
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:14}}>
+            <div style={{background:"#f8f8f8",borderRadius:10,padding:10}}>
+              <div style={{fontSize:10,color:"#aaa",marginBottom:2}}>Amount</div>
+              <div style={{fontSize:18,fontWeight:700,fontFamily:"'Space Mono',monospace",color:activeSMS.type==="debit"?"#E74C3C":"#27AE60"}}>{fmt(activeSMS.amount)}</div>
+            </div>
+            <div style={{background:"#f8f8f8",borderRadius:10,padding:10}}>
+              <div style={{fontSize:10,color:"#aaa",marginBottom:2}}>Type</div>
+              <div style={{fontSize:13,fontWeight:600,color:activeSMS.type==="debit"?"#E74C3C":"#27AE60"}}>{activeSMS.type==="debit"?"⬆️ Sent":"⬇️ Received"}</div>
+            </div>
+            {activeSMS.bank&&<div style={{background:"#f8f8f8",borderRadius:10,padding:10}}>
+              <div style={{fontSize:10,color:"#aaa",marginBottom:2}}>Bank</div>
+              <div style={{fontSize:12,fontWeight:600}}>{activeSMS.bank}{activeSMS.account&&` *${activeSMS.account}`}</div>
+            </div>}
+            <div style={{background:"#f8f8f8",borderRadius:10,padding:10}}>
+              <div style={{fontSize:10,color:"#aaa",marginBottom:2}}>Date</div>
+              <div style={{fontSize:12,fontWeight:600}}>{fmtD(activeSMS.date)}</div>
+            </div>
+            {activeSMS.toFrom&&<div style={{background:"#f8f8f8",borderRadius:10,padding:10,gridColumn:"1/-1"}}>
+              <div style={{fontSize:10,color:"#aaa",marginBottom:2}}>{activeSMS.type==="debit"?"To":"From"}</div>
+              <div style={{fontSize:12,fontWeight:600}}>{activeSMS.toFrom}</div>
+            </div>}
+          </div>
+
+          <div style={{fontSize:12,fontWeight:600,color:"#888",marginBottom:8}}>Select Category</div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:14}}>
+            {categories.map(c=><CatPill key={c.id} cat={c} selected={selCat===c.id} onClick={()=>setSelCat(c.id)}/>)}
+          </div>
+
+          <div style={{fontSize:12,fontWeight:600,color:"#888",marginBottom:6}}>Remarks</div>
+          <input type="text" value={remarks} onChange={e=>setRemarks(e.target.value)} placeholder="Add a note..." style={{...S.inp,marginBottom:14}}/>
+
+          <button onClick={handleMap} disabled={!selCat} style={{...S.btn,width:"100%",background:selCat?"linear-gradient(135deg,#6C5CE7,#a29bfe)":"#ccc",color:"#fff",fontSize:14,opacity:selCat?1:0.7,cursor:selCat?"pointer":"not-allowed"}}>
+            ✓ Map & Add to Expenses
+          </button>
+        </div>}
+
+        {/* Incoming SMS list */}
+        {incomingSMS.length===0
+          ?<div style={{...S.card,textAlign:"center",padding:40,color:"#bbb"}}>
+            <div style={{fontSize:40,marginBottom:12}}>📡</div>
+            <div style={{fontSize:14,fontWeight:600,color:"#aaa"}}>Listening for payments...</div>
+            <div style={{fontSize:12,marginTop:6,lineHeight:1.6,color:"#ccc"}}>When a bank SMS is received on your iPhone, it will appear here automatically within 30 seconds.</div>
+            <div style={{marginTop:16,padding:"10px 14px",background:"rgba(108,92,231,0.05)",borderRadius:10,border:"1px dashed rgba(108,92,231,0.2)"}}>
+              <div style={{fontSize:11,fontWeight:600,color:"#6C5CE7",marginBottom:4}}>Setup not done yet?</div>
+              <div style={{fontSize:11,color:"#888",lineHeight:1.6}}>Complete the iOS Shortcut setup to enable auto-detection. The app polls every 30 seconds.</div>
+            </div>
+          </div>
+          :incomingSMS.map(sms=><div key={sms.id} style={{...S.card,animation:"slideUp 0.3s ease",borderLeft:`4px solid ${sms.type==="debit"?"#E74C3C":"#27AE60"}`}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:10}}>
+              <div style={{flex:1}}>
+                <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}>
+                  <span style={{fontSize:18,fontWeight:700,fontFamily:"'Space Mono',monospace",color:sms.type==="debit"?"#E74C3C":"#27AE60"}}>{fmt(sms.amount)}</span>
+                  <span style={{fontSize:10,padding:"2px 8px",borderRadius:20,background:sms.type==="debit"?"rgba(231,76,60,0.1)":"rgba(39,174,96,0.1)",color:sms.type==="debit"?"#E74C3C":"#27AE60",fontWeight:600}}>{sms.type==="debit"?"SENT":"RECEIVED"}</span>
+                </div>
+                <div style={{fontSize:11,color:"#888"}}>{sms.bank}{sms.account?` *${sms.account}`:""} • {fmtD(sms.date)}</div>
+                {sms.toFrom&&<div style={{fontSize:11,color:"#888",marginTop:2}}>{sms.type==="debit"?"To":"From"}: <strong>{sms.toFrom}</strong></div>}
+                {sms.ref&&<div style={{fontSize:9,color:"#bbb",marginTop:2,fontFamily:"'Space Mono',monospace"}}>Ref: {sms.ref}</div>}
+              </div>
+              <div style={{fontSize:9,color:"#ccc",textAlign:"right",minWidth:50}}>{fmtT(sms.receivedAt)}</div>
+            </div>
+            <div style={{display:"flex",gap:8}}>
+              <button onClick={()=>openMap(sms)} style={{...S.btn,flex:1,background:"linear-gradient(135deg,#6C5CE7,#a29bfe)",color:"#fff",padding:"9px",fontSize:13}}>
+                🏷️ Map to Category
+              </button>
+              <button onClick={()=>dismissSMS(sms.id)} style={{...S.btn,background:"#f5f5f5",color:"#999",padding:"9px 14px",fontSize:13}}>
+                Dismiss
+              </button>
+            </div>
+          </div>)
+        }
+      </>}
+
+      {/* ── MAPPED TAB ── */}
+      {tab==="mapped"&&<>
+        {mappedList.length===0
+          ?<div style={{...S.card,textAlign:"center",padding:40,color:"#bbb"}}>
+            <div style={{fontSize:36,marginBottom:12}}>📭</div>
+            <div style={{fontSize:14,fontWeight:500}}>No mapped payments yet</div>
+          </div>
+          :<>
+            <div style={{...S.card,display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+              <div style={{background:"rgba(231,76,60,0.06)",borderRadius:10,padding:12,textAlign:"center"}}>
+                <div style={{fontSize:11,color:"#E74C3C",fontWeight:600,marginBottom:2}}>Total Debits</div>
+                <div style={{fontSize:16,fontWeight:700,fontFamily:"'Space Mono',monospace",color:"#E74C3C"}}>{fmt(mappedList.filter(m=>m.type==="debit").reduce((s,m)=>s+m.amount,0))}</div>
+              </div>
+              <div style={{background:"rgba(39,174,96,0.06)",borderRadius:10,padding:12,textAlign:"center"}}>
+                <div style={{fontSize:11,color:"#27AE60",fontWeight:600,marginBottom:2}}>Total Credits</div>
+                <div style={{fontSize:16,fontWeight:700,fontFamily:"'Space Mono',monospace",color:"#27AE60"}}>{fmt(mappedList.filter(m=>m.type==="credit").reduce((s,m)=>s+m.amount,0))}</div>
+              </div>
+            </div>
+            {[...mappedList].sort((a,b)=>new Date(b.mappedAt)-new Date(a.mappedAt)).map(m=>{
+              const cat=gCat(m.categoryId);
+              return <div key={m.id} style={{...S.card,borderLeft:`4px solid ${m.type==="debit"?"#E74C3C":"#27AE60"}`}}>
+                <div style={{display:"flex",alignItems:"flex-start",gap:10}}>
+                  <div style={{width:38,height:38,borderRadius:10,background:cat.color+"18",display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0}}>{cat.icon}</div>
+                  <div style={{flex:1}}>
+                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+                      <div>
+                        <div style={{fontWeight:600,fontSize:13}}>{cat.name}</div>
+                        <div style={{fontSize:10,color:"#aaa",marginTop:1}}>{fmtD(m.date)} • {m.bank}{m.account?` *${m.account}`:""}</div>
+                        {m.toFrom&&<div style={{fontSize:10,color:"#888",marginTop:1}}>{m.type==="debit"?"To":"From"}: {m.toFrom}</div>}
+                        {m.remarks&&<div style={{fontSize:10,color:"#888",marginTop:1}}>{m.remarks}</div>}
+                        {m.ref&&<div style={{fontSize:9,color:"#bbb",marginTop:1,fontFamily:"'Space Mono',monospace"}}>Ref: {m.ref}</div>}
+                      </div>
+                      <div style={{textAlign:"right",flexShrink:0}}>
+                        <div style={{fontFamily:"'Space Mono',monospace",fontSize:13,fontWeight:700,color:m.type==="debit"?"#E74C3C":"#27AE60"}}>{m.type==="debit"?"-":"+"}{fmt(m.amount)}</div>
+                        <div style={{fontSize:9,marginTop:2,color:m.type==="debit"?"#E74C3C":"#27AE60"}}>{m.type==="debit"?"DEBIT":"CREDIT"}</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div style={{display:"flex",justifyContent:"flex-end",marginTop:8}}>
+                  <button onClick={()=>handleDeleteMapped(m.id)} style={{background:"none",border:"none",fontSize:12,color:"#ccc",cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Remove</button>
+                </div>
+              </div>;
+            })}
+          </>
+        }
+      </>}
+    </div>
+  </div>;
+}
+
+// ─── MAIN APP ───
+function App() {
+  const [userName, setUserName] = useState(()=>DB.get("username"));
+  const [showWelcome, setShowWelcome] = useState(()=>!DB.get("username"));
+  const [expenses, setExpenses] = useState(()=>DB.get("expenses")||[]);
+  const [categories, setCategories] = useState(()=>{
+    const saved = DB.get("categories");
+    if (!saved) return DEFAULT_CATEGORIES;
+    // Merge: preserve existing, add any new defaults not yet present
+    const map = {};
+    saved.forEach(c=>{ map[c.id]=c; });
+    DEFAULT_CATEGORIES.forEach(c=>{ if(!map[c.id]) map[c.id]=c; });
+    return saved; // keep saved order, user added cats preserved
+  });
+  const [monthlyLimit, setMonthlyLimit] = useState(()=>DB.get("monthly_limit")||0);
+  const [view, setView] = useState("dashboard");
+  const [selMonth, setSelMonth] = useState(()=>istMonthKey());
+  const [editExp, setEditExp] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const [fAmt, setFAmt] = useState("");
+  const [fCat, setFCat] = useState("");
+  const [fDate, setFDate] = useState(()=>istNowLocal());
+  const [fRem, setFRem] = useState("");
+
+  const [ncName, setNcName] = useState("");
+  const [ncIcon, setNcIcon] = useState("🎮");
+  const [ncColor, setNcColor] = useState("#6C5CE7");
+  const [showNC, setShowNC] = useState(false);
+
+  const [showLimits, setShowLimits] = useState(false);
+  const [tML, setTML] = useState("");
+  const [tCL, setTCL] = useState({});
+
+  // Data-preserving save: merge by id instead of overwrite
+  const saveExp = (d) => { setExpenses(d); DB.set("expenses", d); };
+  const saveCats = (d) => { setCategories(d); DB.set("categories", d); };
+  const saveML = (v) => { setMonthlyLimit(v); DB.set("monthly_limit", v); };
+  const showT = (m) => { setToast(m); setTimeout(()=>setToast(null), 2200); };
+
+  const handleEnter = (name) => { setUserName(name); DB.set("username", name); setShowWelcome(false); };
+
+  // When a payment is mapped in reconciliation, also add to expenses
+  const handleReconcileMapped = (entry) => {
+    const exp = {
+      id: entry.id,
+      amount: entry.amount,
+      categoryId: entry.categoryId,
+      date: entry.date,
+      remarks: entry.remarks,
+      source: "reconcile"
+    };
+    const updated = [exp, ...expenses];
+    saveExp(updated);
+  };
+
+  const mExp = useMemo(()=>expenses.filter(e=>e.date.startsWith(selMonth)),[expenses,selMonth]);
+  const totalM = useMemo(()=>mExp.reduce((s,e)=>s+e.amount,0),[mExp]);
+
+  const catBD = useMemo(()=>{
+    const m={};mExp.forEach(e=>{m[e.categoryId]=(m[e.categoryId]||0)+e.amount;});
+    return categories.map(c=>({...c,total:m[c.id]||0})).sort((a,b)=>b.total-a.total);
+  },[mExp,categories]);
+
+  const dData = useMemo(()=>{const m={};mExp.forEach(e=>{const d=getISTDate(e.date).getDate();m[d]=(m[d]||0)+e.amount;});return m;},[mExp]);
+  const maxD = useMemo(()=>Math.max(...Object.values(dData),1),[dData]);
+  const overCats = useMemo(()=>catBD.filter(c=>c.limit>0&&c.total>c.limit),[catBD]);
+
+  const bPct = monthlyLimit>0?Math.min((totalM/monthlyLimit)*100,100):0;
+  const isOver = monthlyLimit>0&&totalM>monthlyLimit;
+  const bRem = monthlyLimit>0?monthlyLimit-totalM:0;
+
+  const chMonth = (dir) => {const[y,m]=selMonth.split("-").map(Number);const d=new Date(y,m-1+dir,1);setSelMonth(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`);};
+  const mLabel = useMemo(()=>{const[y,m]=selMonth.split("-").map(Number);return `${MO[m-1]} ${y}`;},[selMonth]);
+
+  const resetF = ()=>{setFAmt("");setFCat("");setFRem("");setFDate(istNowLocal());setEditExp(null);setSubmitting(false);};
+
+  const addExpense = () => {
+    if(!fAmt||!fCat){showT("Please enter amount and category");return;}
+    if(submitting)return;
+    setSubmitting(true);
+    const exp={id:editExp?.id||gid(),amount:parseFloat(fAmt),categoryId:fCat,date:fDate,remarks:fRem};
+    let upd;
+    if(editExp){upd=expenses.map(e=>e.id===editExp.id?exp:e);}else{upd=[exp,...expenses];}
+    saveExp(upd);
+    const cat=categories.find(c=>c.id===fCat);
+    const cTot=upd.filter(e=>e.categoryId===fCat&&e.date.startsWith(selMonth)).reduce((s,e)=>s+e.amount,0);
+    const nTot=upd.filter(e=>e.date.startsWith(selMonth)).reduce((s,e)=>s+e.amount,0);
+    let w=editExp?"Expense updated!":"Expense added!";
+    if(cat?.limit>0&&cTot>cat.limit)w+=` ⚠️ ${cat.name} over limit!`;
+    else if(monthlyLimit>0&&nTot>monthlyLimit)w+=" ⚠️ Monthly budget exceeded!";
+    showT(w);resetF();setView("dashboard");
+  };
+
+  const delExp = (id)=>{saveExp(expenses.filter(e=>e.id!==id));showT("Expense deleted");};
+  const editE = (e)=>{setEditExp(e);setFAmt(String(e.amount));setFCat(e.categoryId);setFDate(toISTDatetimeLocal(e.date));setFRem(e.remarks||"");setView("add");};
+
+  const addCat = ()=>{
+    if(!ncName.trim())return;
+    saveCats([...categories,{id:ncName.toLowerCase().replace(/\s+/g,"-")+"-"+Date.now(),name:ncName,icon:ncIcon,color:ncColor,limit:0}]);
+    setNcName("");setShowNC(false);showT("Category added!");
+  };
+
+  const delCat = (id)=>{
+    if(expenses.some(e=>e.categoryId===id)){showT("Can't delete: has expenses");return;}
+    saveCats(categories.filter(c=>c.id!==id));showT("Category removed");
+  };
+
+  const openLimits = ()=>{setTML(String(monthlyLimit||""));const l={};categories.forEach(c=>{l[c.id]=String(c.limit||"");});setTCL(l);setShowLimits(true);};
+  const saveLimits = ()=>{saveML(parseFloat(tML)||0);saveCats(categories.map(c=>({...c,limit:parseFloat(tCL[c.id])||0})));setShowLimits(false);showT("Budget limits saved!");};
+
+  const exportCSV = ()=>{
+    const h="Date,Time,Amount,Category,Remarks,Source\n";
+    const r=[...expenses].sort((a,b)=>new Date(b.date)-new Date(a.date)).map(e=>{
+      const c=categories.find(x=>x.id===e.categoryId);
+      return `${fmtD(e.date)},${fmtT(e.date)},${e.amount},${c?.name||"Unknown"},${(e.remarks||"").replace(/,/g,";")},${e.source||"manual"}`;
+    }).join("\n");
+    const b=new Blob([h+r],{type:"text/csv"});const u=URL.createObjectURL(b);
+    const a=document.createElement("a");a.href=u;a.download=`spendwise_${userName||"export"}.csv`;a.click();URL.revokeObjectURL(u);
+    showT("CSV downloaded!");
+  };
+
+  const gCat = (id)=>categories.find(c=>c.id===id)||{name:"Unknown",icon:"❓",color:"#999",limit:0};
+
+  const S = {
+    app:{fontFamily:"'DM Sans',sans-serif",maxWidth:430,margin:"0 auto",minHeight:"100vh",background:"#FAFBFC",position:"relative",overflowX:"hidden"},
+    hdr:{padding:"20px 20px 14px",background:"linear-gradient(135deg,#6C5CE7 0%,#a29bfe 100%)",color:"#fff",borderRadius:"0 0 24px 24px"},
+    card:{background:"#fff",borderRadius:16,padding:18,marginBottom:14,boxShadow:"0 2px 12px rgba(0,0,0,0.04)"},
+    btn:{padding:"12px 24px",borderRadius:12,border:"none",fontFamily:"'DM Sans',sans-serif",fontSize:14,fontWeight:600,cursor:"pointer",transition:"all 0.2s"},
+    inp:{width:"100%",padding:"12px 14px",borderRadius:10,border:"1.5px solid #e0e0e0",fontFamily:"'DM Sans',sans-serif",fontSize:14,outline:"none",boxSizing:"border-box"},
+    nav:{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:430,display:"flex",justifyContent:"space-around",background:"#fff",padding:"10px 0 env(safe-area-inset-bottom, 22px)",borderTop:"1px solid #eee",zIndex:100},
+    nBtn:(a)=>({background:"none",border:"none",display:"flex",flexDirection:"column",alignItems:"center",gap:3,fontSize:10,color:a?"#6C5CE7":"#999",fontFamily:"'DM Sans',sans-serif",fontWeight:a?700:500,cursor:"pointer",padding:"4px 8px"}),
+    tst:{position:"fixed",top:20,left:"50%",transform:"translateX(-50%)",background:"#2d3436",color:"#fff",padding:"10px 24px",borderRadius:30,fontSize:13,fontWeight:500,zIndex:200,animation:"fadeIn 0.3s ease",boxShadow:"0 4px 20px rgba(0,0,0,0.15)",maxWidth:"80%",textAlign:"center"},
+    wrn:{background:"rgba(231,76,60,0.08)",border:"1px solid rgba(231,76,60,0.2)",borderRadius:12,padding:"10px 14px",marginBottom:12,display:"flex",alignItems:"center",gap:8,fontSize:12,color:"#c0392b"}
+  };
+
+  if(showWelcome) return <Welcome onEnter={handleEnter} savedName={userName||""}/>;
+
+  return <div style={S.app}>
+    {toast&&<div style={S.tst}>{toast}</div>}
+
+    {/* ═══ DASHBOARD ═══ */}
+    {view==="dashboard"&&<div style={{paddingBottom:90,overflowY:"auto",height:"100vh"}}>
+      <div style={S.hdr}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:4}}>
+          <div>
+            <div style={{fontSize:12,opacity:0.8}}>Hi, {userName} 👋</div>
+            <div style={{fontSize:13,opacity:0.85,marginTop:4,marginBottom:2}}>Total Spending</div>
+            <div style={{fontSize:30,fontFamily:"'Space Mono',monospace",fontWeight:700}}>{fmt(totalM)}</div>
+          </div>
+          <button onClick={openLimits} style={{background:"rgba(255,255,255,0.2)",border:"none",color:"#fff",padding:"6px 10px",borderRadius:8,fontSize:11,fontWeight:600,cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>⚙️ Limits</button>
+        </div>
+
+        {monthlyLimit>0&&<div style={{background:"rgba(255,255,255,0.12)",borderRadius:12,padding:"10px 14px",marginTop:8}}>
+          <div style={{display:"flex",justifyContent:"space-between",fontSize:11,marginBottom:6,opacity:0.9}}>
+            <span>Budget: {fmt(monthlyLimit)}</span>
+            <span style={{color:isOver?"#ff7675":"#55efc4",fontWeight:600}}>{isOver?`Over by ${fmt(Math.abs(bRem))}`:`${fmt(bRem)} left`}</span>
+          </div>
+          <div style={{height:6,background:"rgba(255,255,255,0.2)",borderRadius:3,overflow:"hidden"}}>
+            <div style={{height:"100%",width:`${bPct}%`,background:isOver?"#ff7675":"#55efc4",borderRadius:3,transition:"width 0.6s ease"}}/>
+          </div>
+        </div>}
+
+        <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:20,marginTop:10}}>
+          <button onClick={()=>chMonth(-1)} style={{background:"rgba(255,255,255,0.2)",border:"none",color:"#fff",width:32,height:32,borderRadius:8,cursor:"pointer",fontSize:16}}>◀</button>
+          <span style={{fontSize:15,fontWeight:600,minWidth:100,textAlign:"center"}}>{mLabel}</span>
+          <button onClick={()=>chMonth(1)} style={{background:"rgba(255,255,255,0.2)",border:"none",color:"#fff",width:32,height:32,borderRadius:8,cursor:"pointer",fontSize:16}}>▶</button>
+        </div>
+      </div>
+
+      <div style={{padding:"16px 16px 0"}}>
+        {overCats.length>0&&<div style={S.wrn}><span style={{fontSize:18}}>⚠️</span><span><strong>{overCats.map(c=>c.name).join(", ")}</strong> {overCats.length===1?"has":"have"} exceeded the set limit</span></div>}
+
+        {monthlyLimit>0&&<div style={{...S.card,display:"flex",alignItems:"center",gap:16,animation:"slideUp 0.35s ease"}}>
+          <div style={{position:"relative",flexShrink:0}}>
+            <BudgetRing spent={totalM} limit={monthlyLimit}/>
+            <div style={{position:"absolute",top:"50%",left:"50%",transform:"translate(-50%,-50%)",textAlign:"center"}}>
+              <div style={{fontSize:16,fontWeight:700,fontFamily:"'Space Mono',monospace",color:isOver?"#E74C3C":"#6C5CE7"}}>{Math.round(bPct)}%</div>
+              <div style={{fontSize:8,color:"#aaa"}}>used</div>
+            </div>
+          </div>
+          <div>
+            <div style={{fontSize:13,fontWeight:600,color:"#555"}}>Monthly Budget</div>
+            <div style={{fontSize:20,fontWeight:700,fontFamily:"'Space Mono',monospace",color:"#2d3436"}}>{fmt(monthlyLimit)}</div>
+            <div style={{fontSize:11,color:isOver?"#E74C3C":"#27AE60",fontWeight:500,marginTop:2}}>{isOver?`${fmt(totalM-monthlyLimit)} over budget`:`${fmt(bRem)} remaining`}</div>
+          </div>
+        </div>}
+
+        {mExp.length>0&&<div style={{...S.card,animation:"slideUp 0.4s ease"}}>
+          <div style={{fontSize:13,fontWeight:600,color:"#555",marginBottom:10}}>Daily Spending</div>
+          <div style={{display:"flex",alignItems:"flex-end",gap:2,overflowX:"auto",paddingBottom:4}}>
+            {Array.from({length:new Date(Number(selMonth.split("-")[0]),Number(selMonth.split("-")[1]),0).getDate()},(_,i)=>
+              <div key={i} style={{display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
+                <MiniBar data={dData[i+1]||0} maxVal={maxD}/>
+                <span style={{fontSize:8,color:"#aaa"}}>{i+1}</span>
+              </div>
+            )}
+          </div>
+        </div>}
+
+        <div style={{...S.card,animation:"slideUp 0.5s ease"}}>
+          <div style={{fontSize:13,fontWeight:600,color:"#555",marginBottom:12}}>By Category</div>
+          {catBD.filter(c=>c.total>0).length===0?
+            <div style={{textAlign:"center",padding:20,color:"#bbb",fontSize:13}}>No expenses this month</div>
+          :catBD.filter(c=>c.total>0).map(c=>{
+            const pct=totalM>0?(c.total/totalM)*100:0;const co=c.limit>0&&c.total>c.limit;const cp=c.limit>0?Math.min((c.total/c.limit)*100,100):pct;
+            return <div key={c.id} style={{display:"flex",alignItems:"center",gap:10,marginBottom:12}}>
+              <div style={{width:36,height:36,borderRadius:10,background:c.color+"18",display:"flex",alignItems:"center",justifyContent:"center",fontSize:18,flexShrink:0}}>{c.icon}</div>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:4}}>
+                  <span style={{fontWeight:500}}>{c.name}{co&&<span style={{color:"#E74C3C",fontSize:10,marginLeft:4}}>⚠️ Over</span>}</span>
+                  <span style={{fontWeight:600,fontFamily:"'Space Mono',monospace",fontSize:12}}>{fmt(c.total)}{c.limit>0&&<span style={{color:"#aaa",fontWeight:400}}> / {fmt(c.limit)}</span>}</span>
+                </div>
+                <div style={{height:6,background:"#f0f0f0",borderRadius:3,overflow:"hidden"}}>
+                  <div style={{height:"100%",width:`${c.limit>0?cp:pct}%`,background:co?"#E74C3C":c.color,borderRadius:3,transition:"width 0.6s ease"}}/>
+                </div>
+                <div style={{fontSize:10,color:"#aaa",marginTop:2}}>{pct.toFixed(1)}% of total</div>
+              </div>
+            </div>;
+          })}
+        </div>
+
+        <div style={{...S.card,animation:"slideUp 0.6s ease"}}>
+          <div style={{fontSize:13,fontWeight:600,color:"#555",marginBottom:12}}>Recent Transactions</div>
+          {[...mExp].sort((a,b)=>new Date(b.date)-new Date(a.date)).slice(0,5).map(e=>{
+            const c=gCat(e.categoryId);
+            return <div key={e.id} style={{display:"flex",alignItems:"center",gap:10,marginBottom:10,padding:"8px 0",borderBottom:"1px solid #f5f5f5"}}>
+              <div style={{width:36,height:36,borderRadius:10,background:c.color+"18",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,flexShrink:0}}>{c.icon}</div>
+              <div style={{flex:1}}>
+                <div style={{fontSize:13,fontWeight:500}}>{c.name}{e.source==="reconcile"&&<span style={{fontSize:9,background:"rgba(0,184,148,0.15)",color:"#00b894",padding:"1px 6px",borderRadius:8,marginLeft:6,fontWeight:600}}>SMS</span>}</div>
+                <div style={{fontSize:10,color:"#aaa"}}>{fmtD(e.date)} • {fmtT(e.date)}</div>
+                {e.remarks&&<div style={{fontSize:10,color:"#888",marginTop:2}}>{e.remarks}</div>}
+              </div>
+              <div style={{fontFamily:"'Space Mono',monospace",fontSize:13,fontWeight:600,color:"#E74C3C"}}>-{fmt(e.amount)}</div>
+            </div>;
+          })}
+          {mExp.length===0&&<div style={{textAlign:"center",padding:20,color:"#bbb",fontSize:13}}>No expenses yet — tap + to add one</div>}
+          {mExp.length>5&&<button onClick={()=>setView("history")} style={{...S.btn,width:"100%",background:"#f5f5f5",color:"#555",marginTop:8,fontSize:12}}>View All →</button>}
+        </div>
+      </div>
+    </div>}
+
+    {/* ═══ LIMITS MODAL ═══ */}
+    {showLimits&&<div style={{position:"fixed",top:0,left:0,right:0,bottom:0,background:"rgba(0,0,0,0.5)",zIndex:300,display:"flex",alignItems:"flex-end",justifyContent:"center"}} onClick={e=>{if(e.target===e.currentTarget)setShowLimits(false);}}>
+      <div style={{background:"#fff",borderRadius:"20px 20px 0 0",maxWidth:430,width:"100%",maxHeight:"85vh",overflowY:"auto",padding:"24px 20px 32px",animation:"slideUp 0.3s ease"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+          <h2 style={{margin:0,fontSize:18,fontWeight:700}}>Set Budget Limits</h2>
+          <button onClick={()=>setShowLimits(false)} style={{background:"#f0f0f0",border:"none",width:32,height:32,borderRadius:"50%",fontSize:16,cursor:"pointer"}}>✕</button>
+        </div>
+        <label style={{fontSize:12,fontWeight:600,color:"#6C5CE7",display:"block",marginBottom:6}}>Monthly Overall Limit (₹)</label>
+        <input type="number" value={tML} onChange={e=>setTML(e.target.value)} placeholder="e.g. 50000" style={{...S.inp,marginBottom:20,fontSize:18,fontFamily:"'Space Mono',monospace",fontWeight:700,textAlign:"center"}}/>
+        <div style={{fontSize:12,fontWeight:600,color:"#888",marginBottom:10}}>Category Limits (₹) — leave empty for no limit</div>
+        {categories.map(c=><div key={c.id} style={{display:"flex",alignItems:"center",gap:10,marginBottom:10}}>
+          <div style={{width:32,height:32,borderRadius:8,background:c.color+"18",display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,flexShrink:0}}>{c.icon}</div>
+          <span style={{fontSize:13,fontWeight:500,flex:1}}>{c.name}</span>
+          <input type="number" value={tCL[c.id]||""} onChange={e=>setTCL({...tCL,[c.id]:e.target.value})} placeholder="0" style={{...S.inp,width:100,textAlign:"center",fontSize:13,fontFamily:"'Space Mono',monospace"}}/>
+        </div>)}
+        <button onClick={saveLimits} style={{...S.btn,width:"100%",background:"linear-gradient(135deg,#6C5CE7,#a29bfe)",color:"#fff",fontSize:15,padding:"14px",marginTop:16}}>Save Limits ✓</button>
+      </div>
+    </div>}
+
+    {/* ═══ ADD / EDIT ═══ */}
+    {view==="add"&&<div style={{paddingBottom:90,overflowY:"auto",height:"100vh"}}>
+      <div style={{padding:"20px 16px"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:20}}>
+          <h2 style={{margin:0,fontSize:20,fontWeight:700,color:"#2d3436"}}>{editExp?"Edit Expense":"Add Expense"}</h2>
+          <button onClick={()=>{resetF();setView("dashboard");}} style={{background:"none",border:"none",color:"#999",fontSize:13,cursor:"pointer",fontFamily:"'DM Sans',sans-serif"}}>Cancel</button>
+        </div>
+        <div style={S.card}>
+          <label style={{fontSize:12,fontWeight:600,color:"#888",display:"block",marginBottom:6}}>Amount (₹)</label>
+          <input type="number" value={fAmt} onChange={e=>setFAmt(e.target.value)} placeholder="0" style={{...S.inp,fontSize:28,fontFamily:"'Space Mono',monospace",fontWeight:700,textAlign:"center",padding:"16px",marginBottom:16}}/>
+
+          {fAmt&&fCat&&(()=>{
+            const c=categories.find(x=>x.id===fCat);if(!c||!c.limit)return null;
+            const cur=mExp.filter(e=>e.categoryId===fCat&&(!editExp||e.id!==editExp.id)).reduce((s,e)=>s+e.amount,0);
+            const p=cur+parseFloat(fAmt||0);
+            if(p>c.limit)return <div style={{...S.wrn,marginBottom:16}}><span>⚠️</span><span>This will push <strong>{c.name}</strong> to {fmt(p)} (limit: {fmt(c.limit)})</span></div>;
+            return null;
+          })()}
+
+          <label style={{fontSize:12,fontWeight:600,color:"#888",display:"block",marginBottom:8}}>Category</label>
+          <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:16}}>
+            {categories.map(c=><CatPill key={c.id} cat={c} selected={fCat===c.id} onClick={()=>setFCat(c.id)}/>)}
+          </div>
+
+          <label style={{fontSize:12,fontWeight:600,color:"#888",display:"block",marginBottom:6}}>Date & Time (IST)</label>
+          <input type="datetime-local" value={fDate} onChange={e=>setFDate(e.target.value)} style={{...S.inp,marginBottom:16}}/>
+
+          <label style={{fontSize:12,fontWeight:600,color:"#888",display:"block",marginBottom:6}}>Remarks (optional)</label>
+          <input type="text" value={fRem} onChange={e=>setFRem(e.target.value)} placeholder="e.g. Lunch at Meghana" style={{...S.inp,marginBottom:20}}/>
+
+          <button onClick={addExpense} disabled={submitting} style={{...S.btn,width:"100%",background:submitting?"#b2bec3":"linear-gradient(135deg,#6C5CE7,#a29bfe)",color:"#fff",fontSize:15,padding:"14px",opacity:submitting?0.7:1}}>
+            {submitting?"Saving...":editExp?"Update Expense":"Add Expense"}
+          </button>
+        </div>
+      </div>
+    </div>}
+
+    {/* ═══ HISTORY ═══ */}
+    {view==="history"&&<div style={{paddingBottom:90,overflowY:"auto",height:"100vh"}}>
+      <div style={{padding:"20px 16px"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
+          <h2 style={{margin:0,fontSize:20,fontWeight:700,color:"#2d3436"}}>All Expenses</h2>
+          <div style={{display:"flex",alignItems:"center",gap:10}}>
+            <button onClick={()=>chMonth(-1)} style={{background:"#f0f0f0",border:"none",borderRadius:8,width:28,height:28,cursor:"pointer"}}>◀</button>
+            <span style={{fontSize:13,fontWeight:600,minWidth:70,textAlign:"center"}}>{mLabel}</span>
+            <button onClick={()=>chMonth(1)} style={{background:"#f0f0f0",border:"none",borderRadius:8,width:28,height:28,cursor:"pointer"}}>▶</button>
+          </div>
+        </div>
+        {mExp.length===0?<div style={{...S.card,textAlign:"center",padding:40,color:"#bbb"}}>No expenses for {mLabel}</div>
+        :[...mExp].sort((a,b)=>new Date(b.date)-new Date(a.date)).map(e=>{
+          const c=gCat(e.categoryId);
+          return <div key={e.id} style={{...S.card,display:"flex",alignItems:"center",gap:12}}>
+            <div style={{width:42,height:42,borderRadius:12,background:c.color+"18",display:"flex",alignItems:"center",justifyContent:"center",fontSize:20,flexShrink:0}}>{c.icon}</div>
+            <div style={{flex:1}}>
+              <div style={{fontWeight:600,fontSize:14}}>{c.name}{e.source==="reconcile"&&<span style={{fontSize:9,background:"rgba(0,184,148,0.15)",color:"#00b894",padding:"1px 6px",borderRadius:8,marginLeft:6,fontWeight:600}}>SMS</span>}</div>
+              <div style={{fontSize:11,color:"#aaa"}}>{fmtD(e.date)} • {fmtT(e.date)}</div>
+              {e.remarks&&<div style={{fontSize:11,color:"#888",marginTop:1}}>{e.remarks}</div>}
+            </div>
+            <div style={{textAlign:"right"}}>
+              <div style={{fontFamily:"'Space Mono',monospace",fontWeight:700,fontSize:14,color:"#E74C3C"}}>{fmt(e.amount)}</div>
+              <div style={{display:"flex",gap:6,marginTop:4}}>
+                <button onClick={()=>editE(e)} style={{background:"none",border:"none",fontSize:16,cursor:"pointer",padding:2}}>✏️</button>
+                <button onClick={()=>delExp(e.id)} style={{background:"none",border:"none",fontSize:16,cursor:"pointer",padding:2}}>🗑️</button>
+              </div>
+            </div>
+          </div>;
+        })}
+      </div>
+    </div>}
+
+    {/* ═══ CATEGORIES ═══ */}
+    {view==="categories"&&<div style={{paddingBottom:90,overflowY:"auto",height:"100vh"}}>
+      <div style={{padding:"20px 16px"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:16}}>
+          <h2 style={{margin:0,fontSize:20,fontWeight:700,color:"#2d3436"}}>Categories</h2>
+          <button onClick={()=>setShowNC(!showNC)} style={{...S.btn,background:"#6C5CE7",color:"#fff",padding:"8px 16px",fontSize:12}}>{showNC?"Cancel":"+ Add"}</button>
+        </div>
+        {showNC&&<div style={{...S.card,border:"2px dashed #6C5CE7",marginBottom:16}}>
+          <label style={{fontSize:12,fontWeight:600,color:"#888",display:"block",marginBottom:6}}>Category Name</label>
+          <input type="text" value={ncName} onChange={e=>setNcName(e.target.value)} placeholder="e.g. Travel" style={{...S.inp,marginBottom:12}}/>
+          <label style={{fontSize:12,fontWeight:600,color:"#888",display:"block",marginBottom:6}}>Pick an Icon</label>
+          <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:12}}>
+            {ICONS.map(ic=><button key={ic} onClick={()=>setNcIcon(ic)} style={{width:36,height:36,borderRadius:8,border:ncIcon===ic?"2px solid #6C5CE7":"1.5px solid #eee",background:ncIcon===ic?"rgba(108,92,231,0.1)":"#fff",fontSize:18,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>{ic}</button>)}
+          </div>
+          <label style={{fontSize:12,fontWeight:600,color:"#888",display:"block",marginBottom:6}}>Color</label>
+          <div style={{display:"flex",gap:8,marginBottom:16}}>
+            {["#E74C3C","#F39C12","#27AE60","#3498DB","#9B59B6","#1ABC9C","#E67E22","#6C5CE7","#2d3436","#fd79a8"].map(cl=>
+              <button key={cl} onClick={()=>setNcColor(cl)} style={{width:28,height:28,borderRadius:"50%",background:cl,border:ncColor===cl?"3px solid #333":"2px solid transparent",cursor:"pointer"}}/>
+            )}
+          </div>
+          <button onClick={addCat} style={{...S.btn,width:"100%",background:"#6C5CE7",color:"#fff"}}>Add Category</button>
+        </div>}
+        {categories.map(c=><div key={c.id} style={{...S.card,display:"flex",alignItems:"center",gap:12}}>
+          <div style={{width:42,height:42,borderRadius:12,background:c.color+"18",display:"flex",alignItems:"center",justifyContent:"center",fontSize:22}}>{c.icon}</div>
+          <div style={{flex:1}}>
+            <div style={{fontWeight:600,fontSize:14}}>{c.name}</div>
+            <div style={{display:"flex",alignItems:"center",gap:6,marginTop:4}}>
+              <div style={{width:14,height:14,borderRadius:"50%",background:c.color}}/>
+              {c.limit>0&&<span style={{fontSize:11,color:"#888"}}>Limit: {fmt(c.limit)}</span>}
+            </div>
+          </div>
+          <button onClick={()=>delCat(c.id)} style={{background:"none",border:"none",fontSize:18,cursor:"pointer",color:"#ccc"}}>✕</button>
+        </div>)}
+      </div>
+    </div>}
+
+    {/* ═══ RECONCILIATION ═══ */}
+    {view==="reconcile"&&<ReconcilePage categories={categories} onMapped={handleReconcileMapped} showT={showT}/>}
+
+    {/* ═══ EXPORT ═══ */}
+    {view==="export"&&<div style={{paddingBottom:90,overflowY:"auto",height:"100vh"}}>
+      <div style={{padding:"20px 16px"}}>
+        <h2 style={{margin:"0 0 16px",fontSize:20,fontWeight:700,color:"#2d3436"}}>Export Data</h2>
+        <div style={S.card}>
+          <div style={{textAlign:"center",padding:"20px 0"}}>
+            <div style={{fontSize:48,marginBottom:12}}>📊</div>
+            <div style={{fontSize:14,fontWeight:600,marginBottom:4}}>Download All Expenses</div>
+            <div style={{fontSize:12,color:"#888",marginBottom:20}}>{expenses.length} total entries across all months</div>
+            <button onClick={exportCSV} style={{...S.btn,background:"linear-gradient(135deg,#27AE60,#2ecc71)",color:"#fff",padding:"14px 32px"}}>Download CSV ↓</button>
+          </div>
+        </div>
+        <div style={S.card}>
+          <div style={{fontSize:13,fontWeight:600,color:"#555",marginBottom:8}}>Summary</div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12}}>
+            <div style={{background:"#f8f8f8",borderRadius:10,padding:14,textAlign:"center"}}>
+              <div style={{fontSize:22,fontFamily:"'Space Mono',monospace",fontWeight:700,color:"#6C5CE7"}}>{expenses.length}</div>
+              <div style={{fontSize:11,color:"#888"}}>Total Entries</div>
+            </div>
+            <div style={{background:"#f8f8f8",borderRadius:10,padding:14,textAlign:"center"}}>
+              <div style={{fontSize:22,fontFamily:"'Space Mono',monospace",fontWeight:700,color:"#E74C3C"}}>{fmt(expenses.reduce((s,e)=>s+e.amount,0))}</div>
+              <div style={{fontSize:11,color:"#888"}}>All-time Spend</div>
+            </div>
+            <div style={{background:"#f8f8f8",borderRadius:10,padding:14,textAlign:"center"}}>
+              <div style={{fontSize:22,fontFamily:"'Space Mono',monospace",fontWeight:700,color:"#00b894"}}>{expenses.filter(e=>e.source==="reconcile").length}</div>
+              <div style={{fontSize:11,color:"#888"}}>Via SMS Recon</div>
+            </div>
+            <div style={{background:"#f8f8f8",borderRadius:10,padding:14,textAlign:"center"}}>
+              <div style={{fontSize:22,fontFamily:"'Space Mono',monospace",fontWeight:700,color:"#6C5CE7"}}>{expenses.filter(e=>!e.source||e.source==="manual").length}</div>
+              <div style={{fontSize:11,color:"#888"}}>Manual Entries</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>}
+
+    {/* ═══ NAV ═══ */}
+    <div style={S.nav}>
+      <button style={S.nBtn(view==="dashboard")} onClick={()=>setView("dashboard")}><span style={{fontSize:20}}>📊</span><span>Home</span></button>
+      <button style={S.nBtn(view==="history")} onClick={()=>setView("history")}><span style={{fontSize:20}}>📋</span><span>History</span></button>
+      <button onClick={()=>{resetF();setView("add");}} style={{background:"linear-gradient(135deg,#6C5CE7,#a29bfe)",border:"none",width:52,height:52,borderRadius:"50%",color:"#fff",fontSize:26,cursor:"pointer",boxShadow:"0 4px 15px rgba(108,92,231,0.4)",marginTop:-20,display:"flex",alignItems:"center",justifyContent:"center"}}>+</button>
+      <button style={S.nBtn(view==="reconcile")} onClick={()=>setView("reconcile")}><span style={{fontSize:20}}>🔁</span><span>Recon</span></button>
+      <button style={S.nBtn(view==="export")} onClick={()=>setView("export")}><span style={{fontSize:20}}>💾</span><span>Export</span></button>
+    </div>
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
